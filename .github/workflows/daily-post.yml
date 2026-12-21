@@ -2,6 +2,7 @@ name: 每日 Threads 發文
 
 on:
   schedule:
+    - cron: "30 4 * * *"   # 每天台灣時間中午 12:30
     - cron: "0 12 * * *"   # 每天台灣時間晚上 8 點（GitHub 有時會延遲幾分鐘到半小時）
   workflow_dispatch:
     inputs:

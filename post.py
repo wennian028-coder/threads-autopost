@@ -23,6 +23,7 @@ API = "https://graph.threads.com/v1.0"
 REFRESH_URL = "https://graph.threads.com/refresh_access_token"
 EXAM_DAY = dt.date(2027, 5, 15)
 TW = dt.timezone(dt.timedelta(hours=8))
+PER_DAY = 2  # 每天最多發幾篇
 HERE = os.path.dirname(os.path.abspath(__file__))
 POSTS = os.path.join(HERE, "posts.json")
 STATE = os.path.join(HERE, "state.json")
@@ -75,8 +76,8 @@ def post(dry=False):
     today = dt.datetime.now(TW).date()
     done = {p["id"] for p in state["posted"]}
 
-    if any(p.get("date") == today.isoformat() for p in state["posted"]):
-        print(f"{today} 已經發過了，今天不再發。")
+    if sum(p.get("date") == today.isoformat() for p in state["posted"]) >= PER_DAY:
+        print(f"{today} 已經發了 {PER_DAY} 篇，今天不再發。")
         return
 
     queue = [p for p in posts if p.get("approved") and p["id"] not in done]
