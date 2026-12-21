@@ -71,10 +71,16 @@ def threads_length(text):
 
 def post(dry=False):
     with open(POSTS, encoding="utf-8") as f:
-        posts = json.load(f)["posts"]
+        data = json.load(f)
+    posts = data["posts"]
     state = load_state()
     today = dt.datetime.now(TW).date()
     done = {p["id"] for p in state["posted"]}
+
+    start = data.get("start_date")
+    if start and today < dt.date.fromisoformat(start):
+        print(f"還沒到開始日期 {start}，今天不發。")
+        return
 
     if sum(p.get("date") == today.isoformat() for p in state["posted"]) >= PER_DAY:
         print(f"{today} 已經發了 {PER_DAY} 篇，今天不再發。")
