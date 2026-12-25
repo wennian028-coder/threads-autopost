@@ -1,6 +1,6 @@
 """把 cards.json 畫成 IG 用的 1080×1350 JPEG（cards/NN.jpg）。需要 Chrome、fonts-noto-cjk、Pillow。
 用法：python cards.py [編號 ...]   不給編號就全部重畫。"""
-import html, json, os, subprocess, sys, tempfile
+import html, json, os, re, subprocess, sys, tempfile
 from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,17 +16,27 @@ body{background:#f7f3ec;font-family:'Noto Sans CJK TC',sans-serif;color:#1f3a68;
 .body div{min-height:30px}
 .ok{color:#1f6e43;font-weight:700}.ng{color:#c0392b;font-weight:700}
 .foot{position:absolute;left:90px;right:90px;bottom:70px;display:flex;justify-content:space-between;align-items:center;font-size:32px;color:#6b6b6b;border-top:2px solid #d9d2c5;padding-top:28px}
+sup{font-size:.6em;vertical-align:.7em;line-height:0}
 .brand{color:#1f3a68;font-weight:700;font-size:36px}
 """
+
+SUP = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789")
+
+
+def esc(t):
+    # 上標字元很多字型缺字，改成 <sup> 才會大小一致
+    return re.sub("[⁰¹²³⁴⁵⁶⁷⁸⁹]+", lambda m: "<sup>" + m.group().translate(SUP) + "</sup>",
+                  html.escape(t))
+
 
 def page(c):
     lines = []
     for t in c["body"]:
         cls = "ok" if t.startswith("✓") else "ng" if t.startswith("✗") else ""
-        lines.append(f'<div class="{cls}">{html.escape(t)}</div>')
+        lines.append(f'<div class="{cls}">{esc(t)}</div>')
     return f"""<!DOCTYPE html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>
 <div class="bar"></div><div class="label">{html.escape(c['label'])}</div>
-<div class="title">{html.escape(c['title'])}</div><div class="rule"></div>
+<div class="title">{esc(c['title'])}</div><div class="rule"></div>
 <div class="body">{''.join(lines)}</div>
 <div class="foot"><span class="brand">解題研究室</span><span>免費題型診斷卷｜連結在主頁</span></div></body></html>"""
 
