@@ -3,16 +3,19 @@
 用法：
   python post.py          發下一篇（已核准、還沒發過的）
   python post.py --dry    只顯示會發哪一篇，不真的發
+  python post.py ig       發下一篇到 IG（用 cards/ 裡的圖卡）
   python post.py refresh  延長 access token 的期限（每週跑一次）
 
 需要的環境變數（放在 GitHub 的 Secrets）：
   THREADS_ACCESS_TOKEN  Threads 長效 access token
+  IG_ACCESS_TOKEN       （選用）IG 長效 access token，有設定才會發 IG
   GH_PAT                （選用）可寫入 Secrets 的 GitHub token，token 換新時自動存回去
 """
 import base64
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -21,6 +24,13 @@ import urllib.request
 
 API = "https://graph.threads.com/v1.0"
 REFRESH_URL = "https://graph.threads.com/refresh_access_token"
+IG_API = "https://graph.instagram.com"
+LINK = "https://portaly.cc/study.notes"
+HASHTAGS = {
+    "會考數學": "#會考 #會考數學 #國中數學 #國三 #會考倒數 #讀書方法",
+    "會考自然": "#會考 #會考自然 #理化 #國三 #會考倒數 #讀書方法",
+    "會考": "#會考 #國中會考 #國三 #會考倒數 #讀書計畫 #讀書方法",
+}
 EXAM_DAY = dt.date(2027, 5, 15)
 TW = dt.timezone(dt.timedelta(hours=8))
 PER_DAY = 2  # 每天最多發幾篇
@@ -142,6 +152,70 @@ def post(dry=False):
         print(f"::warning::只剩 {left} 篇已核准的貼文，記得補新的。")
 
 
+def ig_caption(p, today):
+    parts = [p["text"]] + ([p["reply"]] if p.get("reply") else [])
+    text = "\n\n".join(render(t, today) for t in parts)
+    text = text.replace("（免費的題型診斷卷放在留言）", "（免費的題型診斷卷在主頁連結）")
+    text = re.sub(r"\s*[👇👉]?\s*" + re.escape(LINK), " 👉 連結在主頁", text)
+    return text + "\n\n" + HASHTAGS.get(p.get("topic") or "會考", HASHTAGS["會考"])
+
+
+def ig_post(dry=False):
+    """IG 有自己的進度：照順序把有圖卡的已核准貼文發到 IG，每次一篇。"""
+    token = os.environ.get("IG_ACCESS_TOKEN")
+    if not token and not dry:
+        print("沒有設定 IG_ACCESS_TOKEN，跳過 IG。")
+        return
+    with open(POSTS, encoding="utf-8") as f:
+        posts = json.load(f)["posts"]
+    state = load_state()
+    ig = state.setdefault("ig_posted", [])
+    today = dt.datetime.now(TW).date()
+    if sum(x.get("date") == today.isoformat() for x in ig) >= PER_DAY:
+        print(f"IG 今天已經發了 {PER_DAY} 篇。")
+        return
+    done = {x["id"] for x in ig}
+    queue = [p for p in posts if p.get("approved") and p["id"] not in done
+             and os.path.exists(os.path.join(HERE, "cards", f"{p['id']:02d}.jpg"))]
+    if not queue:
+        print("::warning::IG 沒有待發的貼文（需要已核准＋有圖卡）。")
+        return
+    p = queue[0]
+    repo = os.environ.get("GITHUB_REPOSITORY", "wennian028-coder/threads-autopost")
+    image = f"https://raw.githubusercontent.com/{repo}/main/cards/{p['id']:02d}.jpg"
+    caption = ig_caption(p, today)
+    print(f"IG 要發第 {p['id']} 篇，圖：{image}\n{caption}\n")
+    if dry:
+        return
+    c = call("POST", f"{IG_API}/me/media",
+             {"image_url": image, "caption": caption, "access_token": token})["id"]
+    for _ in range(10):
+        time.sleep(30)
+        st = call("GET", f"{IG_API}/{c}", {"fields": "status_code", "access_token": token})
+        if st.get("status_code") == "FINISHED":
+            break
+        if st.get("status_code") in ("ERROR", "EXPIRED"):
+            raise SystemExit(f"IG 處理圖片失敗：{st}")
+    res = call("POST", f"{IG_API}/me/media_publish", {"creation_id": c, "access_token": token})
+    ig.append({"id": p["id"], "date": today.isoformat(), "ig_id": res.get("id")})
+    save_state(state)
+    print(f"IG 已發布，id：{res.get('id')}")
+
+
+def refresh_ig():
+    token = os.environ.get("IG_ACCESS_TOKEN")
+    if not token:
+        return
+    res = call("GET", f"{IG_API}/refresh_access_token",
+               {"grant_type": "ig_refresh_token", "access_token": token})
+    print(f"IG token 已延長，還有約 {res.get('expires_in', 0) // 86400} 天到期。")
+    if res["access_token"] != token:
+        if os.environ.get("GH_PAT"):
+            update_github_secret("IG_ACCESS_TOKEN", res["access_token"])
+        else:
+            raise SystemExit("IG 給了新的 token，請手動更新 IG_ACCESS_TOKEN。")
+
+
 def update_github_secret(name, value):
     from nacl import encoding, public  # pip install pynacl
 
@@ -178,5 +252,8 @@ def refresh():
 if __name__ == "__main__":
     if sys.argv[1:] == ["refresh"]:
         refresh()
+        refresh_ig()
+    elif sys.argv[1:2] == ["ig"]:
+        ig_post(dry="--dry" in sys.argv)
     else:
         post(dry="--dry" in sys.argv)
