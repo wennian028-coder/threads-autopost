@@ -69,6 +69,19 @@ def threads_length(text):
     return n
 
 
+def publish(params, token):
+    container = call("POST", f"{API}/me/threads", params)["id"]
+    time.sleep(30)  # 官方建議建立後等一下再發布
+    for attempt in range(3):
+        try:
+            return call("POST", f"{API}/me/threads_publish",
+                        {"creation_id": container, "access_token": token})
+        except SystemExit:
+            if attempt == 2:
+                raise
+            time.sleep(30)
+
+
 def post(dry=False):
     with open(POSTS, encoding="utf-8") as f:
         data = json.load(f)
@@ -93,11 +106,15 @@ def post(dry=False):
 
     p = queue[0]
     text = render(p["text"], today)
-    length = threads_length(text)
-    if length > 500:
-        raise SystemExit(f"第 {p['id']} 篇太長（約 {length} 字，上限 500）。")
+    reply = render(p["reply"], today) if p.get("reply") else None
+    for part in filter(None, [text, reply]):
+        length = threads_length(part)
+        if length > 500:
+            raise SystemExit(f"第 {p['id']} 篇太長（約 {length} 字，上限 500）。")
 
-    print(f"今天要發第 {p['id']} 篇（約 {length} 字）：\n{text}\n")
+    print(f"今天要發第 {p['id']} 篇（主題標籤：{p.get('topic')}）：\n{text}\n")
+    if reply:
+        print(f"自己留言：\n{reply}\n")
     if dry:
         print("（試跑模式，沒有真的發出）")
         return
@@ -106,21 +123,18 @@ def post(dry=False):
     params = {"media_type": "TEXT", "text": text, "access_token": token}
     if p.get("topic"):
         params["topic_tag"] = p["topic"]
-    container = call("POST", f"{API}/me/threads", params)["id"]
-
-    time.sleep(30)  # 官方建議建立後等一下再發布
-    for attempt in range(3):
-        try:
-            res = call("POST", f"{API}/me/threads_publish",
-                       {"creation_id": container, "access_token": token})
-            break
-        except SystemExit:
-            if attempt == 2:
-                raise
-            time.sleep(30)
+    res = publish(params, token)
 
     state["posted"].append({"id": p["id"], "date": today.isoformat(),
                             "threads_id": res.get("id")})
+    save_state(state)
+    if reply:
+        try:
+            publish({"media_type": "TEXT", "text": reply,
+                     "reply_to_id": res["id"], "access_token": token}, token)
+            print("已在貼文底下留言（附連結）。")
+        except SystemExit as e:
+            print(f"::warning::主文已發，但留言失敗：{e}")
     save_state(state)
     left = len(queue) - 1
     print(f"已發布，Threads 貼文 id：{res.get('id')}。剩 {left} 篇待發。")
