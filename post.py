@@ -24,7 +24,8 @@ import urllib.request
 
 API = "https://graph.threads.com/v1.0"
 REFRESH_URL = "https://graph.threads.com/refresh_access_token"
-IG_API = "https://graph.instagram.com"
+IG_API = "https://graph.instagram.com"          # Instagram 登入的 token
+FB_API = "https://graph.facebook.com/v26.0"     # Unified／Facebook 登入的 token
 LINK = "https://portaly.cc/study.notes"
 HASHTAGS = {
     "會考數學": "#會考 #會考數學 #國中數學 #國三 #會考倒數 #讀書方法",
@@ -161,12 +162,31 @@ def ig_caption(p, today):
     return text + "\n\n" + HASHTAGS.get(p.get("topic") or "會考", HASHTAGS["會考"])
 
 
+def ig_base(token):
+    """找出 IG 帳號的 API 位址。Unified 登入的 token 要用 IG 帳號 ID；Instagram 登入的用 /me。"""
+    ig_id = os.environ.get("IG_USER_ID")
+    if ig_id:
+        return f"{FB_API}/{ig_id}"
+    try:
+        accts = call("GET", f"{FB_API}/me/assigned_instagram_accounts",
+                     {"fields": "id,username", "access_token": token}).get("data", [])
+        if accts:
+            print(f"IG 帳號：{accts[0].get('username')}（{accts[0]['id']}）")
+            return f"{FB_API}/{accts[0]['id']}"
+    except SystemExit as e:
+        print(f"（用 Facebook 端點找不到 IG 帳號，改用 Instagram 端點：{e}）")
+    me = call("GET", f"{IG_API}/me", {"fields": "user_id,username", "access_token": token})
+    print(f"IG 帳號：{me.get('username')}")
+    return f"{IG_API}/me"
+
+
 def ig_post(dry=False):
     """IG 有自己的進度：照順序把有圖卡的已核准貼文發到 IG，每次一篇。"""
     token = os.environ.get("IG_ACCESS_TOKEN")
-    if not token and not dry:
+    if not token:
         print("沒有設定 IG_ACCESS_TOKEN，跳過 IG。")
         return
+    base = ig_base(token)
     with open(POSTS, encoding="utf-8") as f:
         posts = json.load(f)["posts"]
     state = load_state()
@@ -187,17 +207,19 @@ def ig_post(dry=False):
     caption = ig_caption(p, today)
     print(f"IG 要發第 {p['id']} 篇，圖：{image}\n{caption}\n")
     if dry:
+        print("（試跑模式，IG 沒有真的發出）")
         return
-    c = call("POST", f"{IG_API}/me/media",
+    host = base.rsplit("/", 1)[0]
+    c = call("POST", f"{base}/media",
              {"image_url": image, "caption": caption, "access_token": token})["id"]
     for _ in range(10):
         time.sleep(30)
-        st = call("GET", f"{IG_API}/{c}", {"fields": "status_code", "access_token": token})
+        st = call("GET", f"{host}/{c}", {"fields": "status_code", "access_token": token})
         if st.get("status_code") == "FINISHED":
             break
         if st.get("status_code") in ("ERROR", "EXPIRED"):
             raise SystemExit(f"IG 處理圖片失敗：{st}")
-    res = call("POST", f"{IG_API}/me/media_publish", {"creation_id": c, "access_token": token})
+    res = call("POST", f"{base}/media_publish", {"creation_id": c, "access_token": token})
     ig.append({"id": p["id"], "date": today.isoformat(), "ig_id": res.get("id")})
     save_state(state)
     print(f"IG 已發布，id：{res.get('id')}")
@@ -207,8 +229,13 @@ def refresh_ig():
     token = os.environ.get("IG_ACCESS_TOKEN")
     if not token:
         return
-    res = call("GET", f"{IG_API}/refresh_access_token",
-               {"grant_type": "ig_refresh_token", "access_token": token})
+    try:
+        res = call("GET", f"{IG_API}/refresh_access_token",
+                   {"grant_type": "ig_refresh_token", "access_token": token})
+    except SystemExit as e:
+        # Unified 登入的 token 不能用這個方式續期；到期時發文會失敗，GitHub 會寄信。
+        print(f"::warning::IG token 無法自動續期（Unified 登入的 token 不適用）：{e}")
+        return
     print(f"IG token 已延長，還有約 {res.get('expires_in', 0) // 86400} 天到期。")
     if res["access_token"] != token:
         if os.environ.get("GH_PAT"):
