@@ -47,7 +47,10 @@ def slide(c, i, n):
     s = c["slides"][i]
     head = f'<div class="bar"></div><div class="label">{fmt(c["label"])}</div><div class="page">{i+1} / {n}</div>'
     if i == 0:
-        body = f'<div class="wrap cover"><div class="title">{fmt(c["title"])}</div><div class="sub">{fmt(s.get("sub","往右滑看解法 →"))}</div></div>'
+        plain = re.sub("[⁰¹²³⁴⁵⁶⁷⁸⁹]", "", c["title"])
+        w = max(sum(0.6 if ord(ch) < 0x2E80 else 1 for ch in ln) for ln in plain.split("\n"))
+        size = int(min(136, 880 / max(w, 1)))
+        body = f'<div class="wrap cover"><div class="title" style="font-size:{size}px">{fmt(c["title"])}</div><div class="sub">{fmt(s.get("sub","往右滑看解法 →"))}</div></div>'
         foot = '<div class="foot"><span class="brand">解題研究室</span><span class="swipe">往右滑 →</span></div>'
     elif s.get("cta"):
         body = (f'<div class="wrap cta"><div class="h">{fmt(s["h"])}</div><div class="rule"></div>'
