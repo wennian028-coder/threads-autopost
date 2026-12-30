@@ -180,6 +180,18 @@ def ig_base(token):
     return f"{IG_API}/me"
 
 
+def ig_images(pid):
+    """有 cards/NN/ 資料夾就發輪播（1.jpg、2.jpg…），否則發單張 cards/NN.jpg。"""
+    folder = os.path.join(HERE, "cards", f"{pid:02d}")
+    if os.path.isdir(folder):
+        files = sorted((f for f in os.listdir(folder) if f.endswith(".jpg")), key=lambda f: int(f[:-4]))
+        if files:
+            return [f"{pid:02d}/{f}" for f in files[:10]]
+    if os.path.exists(os.path.join(HERE, "cards", f"{pid:02d}.jpg")):
+        return [f"{pid:02d}.jpg"]
+    return []
+
+
 def ig_post(dry=False):
     """IG 有自己的進度：照順序把有圖卡的已核准貼文發到 IG，每次一篇。"""
     token = os.environ.get("IG_ACCESS_TOKEN")
@@ -196,22 +208,28 @@ def ig_post(dry=False):
         print(f"IG 今天已經發了 {PER_DAY} 篇。")
         return
     done = {x["id"] for x in ig}
-    queue = [p for p in posts if p.get("approved") and p["id"] not in done
-             and os.path.exists(os.path.join(HERE, "cards", f"{p['id']:02d}.jpg"))]
+    queue = [p for p in posts if p.get("approved") and p["id"] not in done and ig_images(p["id"])]
     if not queue:
         print("::warning::IG 沒有待發的貼文（需要已核准＋有圖卡）。")
         return
     p = queue[0]
     repo = os.environ.get("GITHUB_REPOSITORY", "wennian028-coder/threads-autopost")
-    image = f"https://raw.githubusercontent.com/{repo}/main/cards/{p['id']:02d}.jpg"
+    raw = f"https://raw.githubusercontent.com/{repo}/main/cards/"
+    images = [raw + x for x in ig_images(p["id"])]
     caption = ig_caption(p, today)
-    print(f"IG 要發第 {p['id']} 篇，圖：{image}\n{caption}\n")
+    print(f"IG 要發第 {p['id']} 篇，{len(images)} 張圖：\n" + "\n".join(images) + f"\n\n{caption}\n")
     if dry:
         print("（試跑模式，IG 沒有真的發出）")
         return
     host = base.rsplit("/", 1)[0]
-    c = call("POST", f"{base}/media",
-             {"image_url": image, "caption": caption, "access_token": token})["id"]
+    if len(images) == 1:
+        c = call("POST", f"{base}/media",
+                 {"image_url": images[0], "caption": caption, "access_token": token})["id"]
+    else:
+        kids = [call("POST", f"{base}/media", {"image_url": u, "is_carousel_item": "true",
+                                                "access_token": token})["id"] for u in images]
+        c = call("POST", f"{base}/media", {"media_type": "CAROUSEL", "children": ",".join(kids),
+                                           "caption": caption, "access_token": token})["id"]
     for _ in range(10):
         time.sleep(30)
         st = call("GET", f"{host}/{c}", {"fields": "status_code", "access_token": token})
